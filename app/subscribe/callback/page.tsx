@@ -1,18 +1,26 @@
 "use client";
 
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 
 export default function SubscribeCallbackPage() {
-  const params = useSearchParams();
-  const reference = params.get("reference") || "";
+  const [reference, setReference] = useState("");
   const [status, setStatus] = useState("checking");
   const [message, setMessage] = useState("Confirming your Paystack payment securely…");
 
   useEffect(() => {
+    setReference(new URLSearchParams(window.location.search).get("reference") || "");
+  }, []);
+
+  useEffect(() => {
+    if (!reference) {
+      if (typeof window !== "undefined" && window.location.search) {
+        setStatus("failed");
+        setMessage("No payment reference was returned.");
+      }
+      return;
+    }
     let active = true;
-    if (!reference) { setStatus("failed"); setMessage("No payment reference was returned."); return; }
     fetch("/api/paystack/verify?reference=" + encodeURIComponent(reference), { cache: "no-store" })
       .then(async response => {
         const result = await response.json();
@@ -20,7 +28,10 @@ export default function SubscribeCallbackPage() {
         if (active) { setStatus("success"); setMessage(result.message); }
       })
       .catch(error => {
-        if (active) { setStatus("failed"); setMessage(error instanceof Error ? error.message : "Payment verification failed."); }
+        if (active) {
+          setStatus("failed");
+          setMessage(error instanceof Error ? error.message : "Payment verification failed.");
+        }
       });
     return () => { active = false; };
   }, [reference]);
