@@ -9,6 +9,7 @@ type Person = { id: string; name: string; avatar: string | null; bio?: string };
 type Conversation = { id: string; member_one: string; member_two: string; created_at: string };
 type Message = { id: string; conversation_id: string; sender_id: string; body: string; created_at: string };
 type AccessState = "checking" | "active" | "preview" | "expired" | "blocked";
+type IncomingCall = { id: string; caller_id: string; call_type: "voice" | "video"; callerName: string };
 
 export default function ChatPage() {
   const router = useRouter();
@@ -27,6 +28,7 @@ export default function ChatPage() {
   const [access, setAccess] = useState<AccessState>("checking");
   const [previewExpiresAt, setPreviewExpiresAt] = useState("");
   const [previewSeconds, setPreviewSeconds] = useState(120);
+  const [incomingCall, setIncomingCall] = useState<IncomingCall | null>(null);
 
   const loadMessages = useCallback(async (id: string) => {
     const { data, error: queryError } = await supabase.from("icha_messages")
@@ -88,6 +90,28 @@ export default function ChatPage() {
   }, [router, supabase]);
 
   useEffect(() => {
+    if (!userId) return;
+    let alive = true;
+    async function loadIncoming() {
+      const { data } = await supabase.from("icha_call_invites")
+        .select("id,caller_id,call_type").eq("callee_id", userId).eq("status", "ringing")
+        .gt("expires_at", new Date().toISOString()).order("created_at", { ascending: false }).limit(1).maybeSingle();
+      if (!alive || !data) return;
+      const { data: profile } = await supabase.from("profiles").select("display_name").eq("id", data.caller_id).maybeSingle();
+      if (alive) setIncomingCall({ ...data, callerName: profile?.display_name || "IchaMeet member" } as IncomingCall);
+    }
+    loadIncoming();
+    const channel = supabase.channel("icha-incoming-calls-" + userId)
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "icha_call_invites", filter: "callee_id=eq." + userId }, async payload => {
+        const invite = payload.new as { id: string; caller_id: string; call_type: "voice" | "video"; status: string; expires_at: string };
+        if (!alive || invite.status !== "ringing" || new Date(invite.expires_at).getTime() <= Date.now()) return;
+        const { data: profile } = await supabase.from("profiles").select("display_name").eq("id", invite.caller_id).maybeSingle();
+        if (alive) setIncomingCall({ id: invite.id, caller_id: invite.caller_id, call_type: invite.call_type, callerName: profile?.display_name || "IchaMeet member" });
+      }).subscribe();
+    return () => { alive = false; void supabase.removeChannel(channel); };
+  }, [supabase, userId]);
+
+  useEffect(() => {
     if (access !== "preview" || !previewExpiresAt) return;
     const tick = () => {
       const remaining = Math.max(0, Math.ceil((new Date(previewExpiresAt).getTime() - Date.now()) / 1000));
@@ -125,6 +149,28 @@ export default function ChatPage() {
     setConversationId(conversation.id);
   }
 
+  async function startCall(type: "voice" | "video") {
+    if (!selected || !userId) return;
+    if (access !== "active" && access !== "preview") { router.push("/subscribe"); return; }
+    setError("");
+    const { data, error: inviteError } = await supabase.from("icha_call_invites")
+      .insert({ caller_id: userId, callee_id: selected.id, call_type: type }).select("id").single();
+    if (inviteError) { setError(inviteError.message); return; }
+    router.push("/call/" + selected.id + "?callId=" + data.id);
+  }
+
+  async function acceptIncomingCall() {
+    if (!incomingCall) return;
+    await supabase.from("icha_call_invites").update({ status: "accepted" }).eq("id", incomingCall.id);
+    router.push("/call/" + incomingCall.caller_id + "?callId=" + incomingCall.id);
+  }
+
+  async function declineIncomingCall() {
+    if (!incomingCall) return;
+    await supabase.from("icha_call_invites").update({ status: "declined" }).eq("id", incomingCall.id);
+    setIncomingCall(null);
+  }
+
   async function sendMessage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!draft.trim() || !conversationId || !userId || sending || access === "expired" || access === "blocked" || access === "checking") return;
@@ -151,7 +197,7 @@ export default function ChatPage() {
       <nav className="nav"><Link href="/account">Account</Link><Link href="/profile">My profile</Link><Link href="/feed">Community</Link></nav>
       <Link className="chat-preview-label" href="/account">My account</Link>
     </header>
-    <section className="chat-shell">
+    <section className="chat-shell">\n      {incomingCall && <div className="auth-notice" style={{ gridColumn: "1 / -1", marginBottom: 12 }}><strong>Incoming {incomingCall.call_type} call from {incomingCall.callerName}</strong><div style={{ display: "flex", gap: 8, marginTop: 10 }}><button className="btn btn-primary" onClick={acceptIncomingCall}>Accept call</button><button className="btn btn-light" onClick={declineIncomingCall}>Decline</button></div></div>}
       <aside className="chat-contacts">
         <h1>Messages</h1>
         <input aria-label="Search members" placeholder="Search members" value={search} onChange={e => setSearch(e.target.value)} />
