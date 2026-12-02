@@ -153,10 +153,9 @@ export default function ChatPage() {
     if (!selected || !userId) return;
     if (access !== "active" && access !== "preview") { router.push("/subscribe"); return; }
     setError("");
-    const { data, error: inviteError } = await supabase.from("icha_call_invites")
-      .insert({ caller_id: userId, callee_id: selected.id, call_type: type }).select("id").single();
-    if (inviteError) { setError(inviteError.message); return; }
-    router.push("/call/" + selected.id + "?callId=" + data.id);
+    const { data: callId, error: inviteError } = await supabase.rpc("start_icha_call_invite", { p_callee_id: selected.id, p_call_type: type });
+    if (inviteError || !callId) { setError(inviteError?.message || "Could not start the call."); return; }
+    router.push("/call/" + selected.id + "?callId=" + callId);
   }
 
   async function acceptIncomingCall() {
