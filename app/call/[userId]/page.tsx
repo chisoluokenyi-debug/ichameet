@@ -65,6 +65,8 @@ export default function CallPage() {
         if (previewError || !preview?.expires_at || new Date(preview.expires_at).getTime() <= Date.now()) {
           setAllowed(false); setStatus("Your two-minute free preview has ended."); return;
         }
+        const remaining = new Date(preview.expires_at).getTime() - Date.now();
+        window.setTimeout(() => { setAllowed(false); setStatus("Your two-minute free preview has ended."); }, remaining);
       }
 
       if (user.id === invite.callee_id) {
