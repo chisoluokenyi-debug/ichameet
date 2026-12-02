@@ -7,7 +7,7 @@ import { createClient } from "@/lib/supabase/client";
 
 type Person = { id: string; name: string; avatar: string | null; bio?: string };
 type Conversation = { id: string; member_one: string; member_two: string; created_at: string };
-type Message = { id: string; conversation_id: string; sender_id: string; body: string; created_at: string };
+type Message = { id: string; conversation_id: string; sender_id: string; body: string; created_at: string };\ntype AccessState = "checking" | "active" | "preview" | "expired" | "blocked";
 
 export default function ChatPage() {
   const router = useRouter();
@@ -22,7 +22,7 @@ export default function ChatPage() {
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState("");\n  const [access, setAccess] = useState<AccessState>("checking");\n  const [previewExpiresAt, setPreviewExpiresAt] = useState("");
 
   const loadMessages = useCallback(async (id: string) => {
     const { data, error: queryError } = await supabase.from("icha_messages")
@@ -95,7 +95,7 @@ export default function ChatPage() {
 
   async function sendMessage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!draft.trim() || !conversationId || !userId || sending) return;
+    if (!draft.trim() || !conversationId || !userId || sending || access === "expired" || access === "blocked" || access === "checking") return;
     setSending(true); setError("");
     const body = draft.trim();
     const { data, error: sendError } = await supabase.from("icha_messages")
@@ -142,9 +142,9 @@ export default function ChatPage() {
           {selected && !messages.length && <p className="chat-preview-note">This is the beginning of your conversation with {selected.name}.</p>}
           {messages.map(message => <div key={message.id} className={message.sender_id === userId ? "message-row mine" : "message-row"}><div className="message-bubble"><p>{message.body}</p><small>{new Date(message.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</small></div></div>)}
         </div>
-        <form className="chat-compose" onSubmit={sendMessage}>
-          <input value={draft} onChange={e => setDraft(e.target.value)} placeholder={selected ? "Write a message..." : "Select a member first"} aria-label="Write a message" disabled={!selected || !conversationId} />
-          <button className="btn btn-primary" disabled={!draft.trim() || !conversationId || sending}>{sending ? "Sending…" : "Send"}</button>
+        {access === "preview" && <p className="auth-notice" role="status">Free preview: {Math.max(0, Math.ceil((new Date(previewExpiresAt).getTime() - Date.now()) / 1000))} seconds remaining.</p>}\n        {access === "expired" && <div className="auth-notice"><strong>Your two-minute preview has ended.</strong><p>Subscribe to continue messaging and calling.</p><Link className="btn btn-primary" href="/subscribe">Subscribe monthly</Link></div>}\n        {access === "blocked" && <p className="auth-error">Your free preview could not be started. Please refresh or contact support.</p>}\n        <form className="chat-compose" onSubmit={sendMessage}>
+          <input value={draft} onChange={e => setDraft(e.target.value)} placeholder={selected ? "Write a message..." : "Select a member first"} aria-label="Write a message" disabled={!selected || !conversationId || access === "expired" || access === "blocked" || access === "checking"} />
+          <button className="btn btn-primary" disabled={!draft.trim() || !conversationId || sending || access === "expired" || access === "blocked" || access === "checking"}>{sending ? "Sending…" : "Send"}</button>
         </form>
         {error && <p className="auth-error" role="alert">{error}</p>}
       </section>
