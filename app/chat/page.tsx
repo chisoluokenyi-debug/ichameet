@@ -197,7 +197,8 @@ export default function ChatPage() {
       <nav className="nav"><Link href="/account">Account</Link><Link href="/profile">My profile</Link><Link href="/feed">Community</Link></nav>
       <Link className="chat-preview-label" href="/account">My account</Link>
     </header>
-    <section className="chat-shell">\n      {incomingCall && <div className="auth-notice" style={{ gridColumn: "1 / -1", marginBottom: 12 }}><strong>Incoming {incomingCall.call_type} call from {incomingCall.callerName}</strong><div style={{ display: "flex", gap: 8, marginTop: 10 }}><button className="btn btn-primary" onClick={acceptIncomingCall}>Accept call</button><button className="btn btn-light" onClick={declineIncomingCall}>Decline</button></div></div>}
+    <section className="chat-shell">
+      {incomingCall && <div className="auth-notice" style={{ gridColumn: "1 / -1", marginBottom: 12 }}><strong>Incoming {incomingCall.call_type} call from {incomingCall.callerName}</strong><div style={{ display: "flex", gap: 8, marginTop: 10 }}><button className="btn btn-primary" onClick={acceptIncomingCall}>Accept call</button><button className="btn btn-light" onClick={declineIncomingCall}>Decline</button></div></div>}
       <aside className="chat-contacts">
         <h1>Messages</h1>
         <input aria-label="Search members" placeholder="Search members" value={search} onChange={e => setSearch(e.target.value)} />
@@ -211,8 +212,8 @@ export default function ChatPage() {
         <header className="chat-person">
           <div className="chat-person-info"><span className="chat-avatar large">{selected?.avatar ? <img src={selected.avatar} alt="" /> : selected?.name.slice(0,1).toUpperCase() || "?"}</span><div><strong>{selected?.name || "Choose a member"}</strong><small>{selected ? "IchaMeet member" : "Select someone to message"}</small></div></div>
           <div className="call-actions">
-            <Link className="call-button" href="/call"><span>☎</span><small>Voice call</small></Link>
-            <Link className="call-button" href="/call"><span>▣</span><small>Video call</small></Link>
+            <button className="call-button" onClick={() => startCall("voice")} disabled={!selected || (access !== "active" && access !== "preview")}><span>☎</span><small>Voice call</small></button>
+            <button className="call-button" onClick={() => startCall("video")} disabled={!selected || (access !== "active" && access !== "preview")}><span>▣</span><small>Video call</small></button>
           </div>
         </header>
         <div className="chat-messages">
