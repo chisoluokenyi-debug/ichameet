@@ -160,13 +160,15 @@ export default function ChatPage() {
 
   async function acceptIncomingCall() {
     if (!incomingCall) return;
-    await supabase.from("icha_call_invites").update({ status: "accepted" }).eq("id", incomingCall.id);
+    const { error: acceptError } = await supabase.from("icha_call_invites").update({ status: "accepted" }).eq("id", incomingCall.id);
+    if (acceptError) { setError(acceptError.message); return; }
     router.push("/call/" + incomingCall.caller_id + "?callId=" + incomingCall.id);
   }
 
   async function declineIncomingCall() {
     if (!incomingCall) return;
-    await supabase.from("icha_call_invites").update({ status: "declined" }).eq("id", incomingCall.id);
+    const { error: declineError } = await supabase.from("icha_call_invites").update({ status: "declined" }).eq("id", incomingCall.id);
+    if (declineError) setError(declineError.message);
     setIncomingCall(null);
   }
 
