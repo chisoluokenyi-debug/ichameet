@@ -40,20 +40,16 @@ export default function ChatPage() {
       if (!alive) return;
       setUserId(user.id);
       const [profileResult, conversationResult] = await Promise.all([
-        supabase.from("dating_profiles").select("user_id,display_name,bio").eq("is_visible", true).neq("user_id", user.id).limit(100),
+        supabase.from("profiles").select("id,display_name,avatar_url,bio").neq("id", user.id).limit(100),
         supabase.from("icha_conversations").select("id,member_one,member_two,created_at")
           .or("member_one.eq." + user.id + ",member_two.eq." + user.id).order("created_at", { ascending: false })
       ]);
       if (!alive) return;
       if (profileResult.error) setError(profileResult.error.message);
       if (conversationResult.error) setError(conversationResult.error.message);
-      const ids = (profileResult.data ?? []).map((p: any) => p.user_id);
-      const { data: profiles } = ids.length ? await supabase.from("profiles").select("id,display_name,avatar_url,bio").in("id", ids) : { data: [] as any[] };
-      const profileMap = new Map((profiles ?? []).map((p: any) => [p.id, p]));
-      const mapped = (profileResult.data ?? []).map((p: any) => {
-        const basic = profileMap.get(p.user_id);
-        return { id: p.user_id, name: basic?.display_name || p.display_name || "IchaMeet member", avatar: basic?.avatar_url ?? null, bio: basic?.bio || p.bio || "" };
-      }) as Person[];
+      const mapped = (profileResult.data ?? []).map((p: any) => ({
+        id: p.id, name: p.display_name || "IchaMeet member", avatar: p.avatar_url ?? null, bio: p.bio || ""
+      })) as Person[];
       const convs = (conversationResult.data ?? []) as Conversation[];
       const participantIds = Array.from(new Set(convs.map(c => c.member_one === user.id ? c.member_two : c.member_one)));
       const { data: participantProfiles } = participantIds.length ? await supabase.from("profiles").select("id,display_name,avatar_url,bio").in("id", participantIds) : { data: [] as any[] };
