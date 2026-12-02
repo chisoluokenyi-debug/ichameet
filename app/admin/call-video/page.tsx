@@ -41,7 +41,7 @@ export default function AdminCallVideoPage() {
   {error&&<p className="auth-error" role="alert">{error}</p>}{notice&&<p className="auth-notice" role="status">{notice}</p>}
   {videoUrl?<video src={videoUrl} controls playsInline style={{width:"100%",maxHeight:360,borderRadius:16,background:"#17121a"}}/>:<div style={{padding:32,background:"#fff1f5",borderRadius:16,textAlign:"center"}}>No administrator video uploaded yet.</div>}
   <label htmlFor="admin-call-video">Choose MP4, WebM or MOV (maximum 100 MB)</label><input id="admin-call-video" type="file" accept="video/mp4,video/webm,video/quicktime" onChange={upload} disabled={uploading}/>
-  <button className="btn btn-primary auth-submit" type="button" disabled={uploading}>{uploading?"Uploading…":"Select a video above to upload"}</button>
+  {uploading&&<p role="status">Uploading video…</p>}
   {videoUrl&&<button className="btn btn-light auth-submit" type="button" onClick={removeVideo}>Remove current video</button>}
   <p className="auth-terms">Actual member-to-member live video calling still requires WebRTC signalling and TURN configuration.</p><Link className="auth-home" href="/admin">← Back to admin dashboard</Link>
  </section></main>;
