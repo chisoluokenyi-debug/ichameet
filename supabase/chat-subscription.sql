@@ -71,10 +71,40 @@ drop policy if exists "Members read own subscription" on public.icha_subscriptio
 create policy "Members read own subscription" on public.icha_subscriptions for select to authenticated using(user_id=auth.uid());
 drop policy if exists "Members read own preview" on public.icha_free_previews;
 create policy "Members read own preview" on public.icha_free_previews for select to authenticated using(user_id=auth.uid());
+-- Clients may read their preview but cannot create, extend, or alter it.
 drop policy if exists "Members create own preview" on public.icha_free_previews;
-create policy "Members create own preview" on public.icha_free_previews for insert to authenticated with check(user_id=auth.uid());
 drop policy if exists "Members update own preview" on public.icha_free_previews;
-create policy "Members update own preview" on public.icha_free_previews for update to authenticated using(user_id=auth.uid()) with check(user_id=auth.uid());
+
+create or replace function public.start_icha_preview()
+returns table(started_at timestamptz, expires_at timestamptz)
+language plpgsql
+security definer
+set search_path = ''
+as $
+declare
+  v_user uuid := auth.uid();
+  v_started timestamptz;
+  v_expires timestamptz;
+begin
+  if v_user is null then
+    raise exception 'Authentication required';
+  end if;
+
+  insert into public.icha_free_previews(user_id)
+  values (v_user)
+  on conflict (user_id) do nothing;
+
+  select p.started_at, p.expires_at
+    into v_started, v_expires
+    from public.icha_free_previews p
+   where p.user_id = v_user;
+
+  return query select v_started, v_expires;
+end;
+$;
+
+revoke all on function public.start_icha_preview() from public, anon;
+grant execute on function public.start_icha_preview() to authenticated;
 
 drop policy if exists "Anyone can read admin call video settings" on public.admin_call_settings;
 create policy "Anyone can read admin call video settings" on public.admin_call_settings for select to anon,authenticated using(true);
@@ -97,6 +127,6 @@ create policy "Admins delete admin call videos" on storage.objects for delete to
 grant select,insert,update on public.icha_conversations to authenticated;
 grant select,insert,update on public.icha_messages to authenticated;
 grant select on public.icha_subscriptions to authenticated;
-grant select,insert,update on public.icha_free_previews to authenticated;
+grant select on public.icha_free_previews to authenticated;
 grant select on public.admin_call_settings to anon,authenticated;
 grant insert,update,delete on public.admin_call_settings to authenticated;
