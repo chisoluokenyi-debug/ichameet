@@ -26,6 +26,7 @@ export default function ChatPage() {
   const [search, setSearch] = useState("");
   const [access, setAccess] = useState<AccessState>("checking");
   const [previewExpiresAt, setPreviewExpiresAt] = useState("");
+  const [previewSeconds, setPreviewSeconds] = useState(120);
 
   const loadMessages = useCallback(async (id: string) => {
     const { data, error: queryError } = await supabase.from("icha_messages")
@@ -145,7 +146,7 @@ export default function ChatPage() {
           {selected && !messages.length && <p className="chat-preview-note">This is the beginning of your conversation with {selected.name}.</p>}
           {messages.map(message => <div key={message.id} className={message.sender_id === userId ? "message-row mine" : "message-row"}><div className="message-bubble"><p>{message.body}</p><small>{new Date(message.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</small></div></div>)}
         </div>
-        {access === "preview" && <p className="auth-notice" role="status">Free preview: {Math.max(0, Math.ceil((new Date(previewExpiresAt).getTime() - Date.now()) / 1000))} seconds remaining.</p>}
+        {access === "preview" && <p className="auth-notice" role="status">Free preview: {previewSeconds} seconds remaining.</p>}
         {access === "expired" && <div className="auth-notice"><strong>Your two-minute preview has ended.</strong><p>Subscribe to continue messaging and calling.</p><Link className="btn btn-primary" href="/subscribe">Subscribe monthly</Link></div>}
         {access === "blocked" && <p className="auth-error">Your free preview could not be started. Please refresh or contact support.</p>}
         <form className="chat-compose" onSubmit={sendMessage}>
