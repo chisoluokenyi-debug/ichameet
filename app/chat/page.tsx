@@ -1,69 +1,157 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import { createClient } from "@/lib/supabase/client";
 
-type ChatMessage = { from: "You" | "Maya"; text: string; time: string };
+type Person = { id: string; name: string; avatar: string | null; bio?: string };
+type Conversation = { id: string; member_one: string; member_two: string; created_at: string };
+type Message = { id: string; conversation_id: string; sender_id: string; body: string; created_at: string };
 
 export default function ChatPage() {
-  const [active, setActive] = useState("Maya");
+  const router = useRouter();
+  const supabase = useMemo(() => createClient(), []);
+  const [userId, setUserId] = useState("");
+  const [people, setPeople] = useState<Person[]>([]);
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [selected, setSelected] = useState<Person | null>(null);
+  const [conversationId, setConversationId] = useState("");
+  const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState("");
-  const [messages, setMessages] = useState<ChatMessage[]>([
-    { from: "Maya", text: "Hi! How is your day going?", time: "10:32" },
-    { from: "You", text: "It's going well, thanks. How about yours?", time: "10:34" },
-    { from: "Maya", text: "Pretty good! Have you explored any groups yet?", time: "10:35" },
-  ]);
-  const [callType, setCallType] = useState<"voice" | "video" | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState("");
+  const [search, setSearch] = useState("");
 
-  function sendMessage(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    if (!draft.trim()) return;
-    setMessages((items) => [...items, { from: "You", text: draft.trim(), time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) }]);
-    setDraft("");
+  const loadMessages = useCallback(async (id: string) => {
+    const { data, error: queryError } = await supabase.from("icha_messages")
+      .select("id,conversation_id,sender_id,body,created_at")
+      .eq("conversation_id", id).order("created_at", { ascending: true }).limit(300);
+    if (queryError) setError(queryError.message);
+    else setMessages((data ?? []) as Message[]);
+  }, [supabase]);
+
+  useEffect(() => {
+    let alive = true;
+    async function init() {
+      const { data: { user }, error: authError } = await supabase.auth.getUser();
+      if (authError || !user) { router.replace("/signup"); return; }
+      if (!alive) return;
+      setUserId(user.id);
+      const [profileResult, conversationResult] = await Promise.all([
+        supabase.from("dating_profiles").select("user_id,display_name,bio").eq("is_visible", true).neq("user_id", user.id).limit(100),
+        supabase.from("icha_conversations").select("id,member_one,member_two,created_at")
+          .or("member_one.eq." + user.id + ",member_two.eq." + user.id).order("created_at", { ascending: false })
+      ]);
+      if (!alive) return;
+      if (profileResult.error) setError(profileResult.error.message);
+      if (conversationResult.error) setError(conversationResult.error.message);
+      const ids = (profileResult.data ?? []).map((p: any) => p.user_id);
+      const { data: profiles } = ids.length ? await supabase.from("profiles").select("id,display_name,avatar_url,bio").in("id", ids) : { data: [] as any[] };
+      const profileMap = new Map((profiles ?? []).map((p: any) => [p.id, p]));
+      const mapped = (profileResult.data ?? []).map((p: any) => {
+        const basic = profileMap.get(p.user_id);
+        return { id: p.user_id, name: basic?.display_name || p.display_name || "IchaMeet member", avatar: basic?.avatar_url ?? null, bio: basic?.bio || p.bio || "" };
+      }) as Person[];
+      const convs = (conversationResult.data ?? []) as Conversation[];
+      const participantIds = Array.from(new Set(convs.map(c => c.member_one === user.id ? c.member_two : c.member_one)));
+      const { data: participantProfiles } = participantIds.length ? await supabase.from("profiles").select("id,display_name,avatar_url,bio").in("id", participantIds) : { data: [] as any[] };
+      const participantMap = new Map((participantProfiles ?? []).map((p: any) => [p.id, p]));
+      const chatPeople = participantIds.map(id => {
+        const p = participantMap.get(id);
+        const dating = mapped.find(x => x.id === id);
+        return { id, name: p?.display_name || dating?.name || "IchaMeet member", avatar: p?.avatar_url ?? null, bio: p?.bio ?? "" };
+      });
+      setPeople([...chatPeople, ...mapped.filter(p => !participantIds.includes(p.id))]);
+      setConversations(convs);
+      setLoading(false);
+    }
+    init();
+    return () => { alive = false; };
+  }, [router, supabase]);
+
+  useEffect(() => {
+    if (!conversationId) return;
+    loadMessages(conversationId);
+    const channel = supabase.channel("icha-chat-" + conversationId)
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "icha_messages", filter: "conversation_id=eq." + conversationId },
+        (payload) => {
+          const incoming = payload.new as Message;
+          setMessages(current => current.some(m => m.id === incoming.id) ? current : [...current, incoming]);
+        }).subscribe();
+    return () => { void supabase.removeChannel(channel); };
+  }, [conversationId, loadMessages, supabase]);
+
+  async function openChat(person: Person) {
+    setError("");
+    setSelected(person);
+    setMessages([]);
+    const existing = conversations.find(c => (c.member_one === userId && c.member_two === person.id) || (c.member_two === userId && c.member_one === person.id));
+    if (existing) { setConversationId(existing.id); return; }
+    const { data, error: insertError } = await supabase.from("icha_conversations")
+      .insert({ member_one: userId, member_two: person.id }).select("id,member_one,member_two,created_at").single();
+    if (insertError) { setError(insertError.message); setConversationId(""); return; }
+    const conversation = data as Conversation;
+    setConversations(current => [conversation, ...current]);
+    setConversationId(conversation.id);
   }
+
+  async function sendMessage(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!draft.trim() || !conversationId || !userId || sending) return;
+    setSending(true); setError("");
+    const body = draft.trim();
+    const { data, error: sendError } = await supabase.from("icha_messages")
+      .insert({ conversation_id: conversationId, sender_id: userId, body })
+      .select("id,conversation_id,sender_id,body,created_at").single();
+    if (sendError) setError(sendError.message);
+    else {
+      const sent = data as Message;
+      setMessages(current => current.some(m => m.id === sent.id) ? current : [...current, sent]);
+      setDraft("");
+    }
+    setSending(false);
+  }
+
+  const filteredPeople = people.filter(p => p.name.toLowerCase().includes(search.toLowerCase()));
+  if (loading) return <main className="auth-page"><section className="auth-card">Loading your messages…</section></main>;
 
   return <main className="chat-page">
     <header className="site-header">
       <Link className="brand" href="/">icha<span>meet</span></Link>
-      <nav className="nav"><Link href="/">Home</Link><Link href="/groups">Groups</Link></nav>
-      <span className="chat-preview-label">Chat preview</span>
+      <nav className="nav"><Link href="/account">Account</Link><Link href="/profile">My profile</Link><Link href="/feed">Community</Link></nav>
+      <Link className="chat-preview-label" href="/account">My account</Link>
     </header>
     <section className="chat-shell">
       <aside className="chat-contacts">
         <h1>Messages</h1>
-        <input aria-label="Search conversations" placeholder="Search conversations" />
-        <button className={active === "Maya" ? "chat-contact selected" : "chat-contact"} onClick={() => setActive("Maya")}>
-          <span className="chat-avatar">M</span><span><strong>Maya</strong><small>Hi! How is your day going?</small></span><i>10:35</i>
-        </button>
-        <p className="chat-preview-note">Sample conversation for layout preview. Real member messaging will connect after account and database setup.</p>
+        <input aria-label="Search members" placeholder="Search members" value={search} onChange={e => setSearch(e.target.value)} />
+        {filteredPeople.map(person => <button key={person.id} className={selected?.id === person.id ? "chat-contact selected" : "chat-contact"} onClick={() => openChat(person)}>
+          <span className="chat-avatar">{person.avatar ? <img src={person.avatar} alt="" /> : person.name.slice(0,1).toUpperCase()}</span>
+          <span><strong>{person.name}</strong><small>{person.bio || "Start a conversation"}</small></span>
+        </button>)}
+        {!filteredPeople.length && <p className="chat-preview-note">No visible member profiles found yet. Complete your profile and check back.</p>}
       </aside>
       <section className="chat-conversation">
         <header className="chat-person">
-          <div className="chat-person-info"><span className="chat-avatar large">M</span><div><strong>{active}</strong><small>Conversation preview</small></div></div>
+          <div className="chat-person-info"><span className="chat-avatar large">{selected?.avatar ? <img src={selected.avatar} alt="" /> : selected?.name.slice(0,1).toUpperCase() || "?"}</span><div><strong>{selected?.name || "Choose a member"}</strong><small>{selected ? "IchaMeet member" : "Select someone to message"}</small></div></div>
           <div className="call-actions">
-            <button className="call-button" onClick={() => setCallType("voice")} aria-label="Start voice call"><span>☎</span><small>Voice call</small></button>
-            <button className="call-button" onClick={() => setCallType("video")} aria-label="Start video call"><span>▣</span><small>Video call</small></button>
+            <Link className="call-button" href="/call"><span>☎</span><small>Voice call</small></Link>
+            <Link className="call-button" href="/call"><span>▣</span><small>Video call</small></Link>
           </div>
         </header>
         <div className="chat-messages">
-          <div className="chat-date">TODAY</div>
-          {messages.map((message, i) => <div key={i} className={message.from === "You" ? "message-row mine" : "message-row"}><div className="message-bubble"><p>{message.text}</p><small>{message.time}</small></div></div>)}
+          {!selected && <p className="chat-preview-note">Choose a member on the left to start a private conversation.</p>}
+          {selected && !messages.length && <p className="chat-preview-note">This is the beginning of your conversation with {selected.name}.</p>}
+          {messages.map(message => <div key={message.id} className={message.sender_id === userId ? "message-row mine" : "message-row"}><div className="message-bubble"><p>{message.body}</p><small>{new Date(message.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</small></div></div>)}
         </div>
         <form className="chat-compose" onSubmit={sendMessage}>
-          <input value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Write a message..." aria-label="Write a message" />
-          <button className="btn btn-primary" disabled={!draft.trim()}>Send</button>
+          <input value={draft} onChange={e => setDraft(e.target.value)} placeholder={selected ? "Write a message..." : "Select a member first"} aria-label="Write a message" disabled={!selected || !conversationId} />
+          <button className="btn btn-primary" disabled={!draft.trim() || !conversationId || sending}>{sending ? "Sending…" : "Send"}</button>
         </form>
+        {error && <p className="auth-error" role="alert">{error}</p>}
       </section>
     </section>
-    {callType && <div className="modal-backdrop" role="presentation" onMouseDown={(e) => { if (e.target === e.currentTarget) setCallType(null); }}>
-      <section className="modal call-setup-modal" role="dialog" aria-modal="true" aria-labelledby="call-setup-title">
-        <button className="close" onClick={() => setCallType(null)} aria-label="Close">×</button>
-        <div className="call-modal-icon">{callType === "voice" ? "☎" : "▣"}</div>
-        <h2 id="call-setup-title">{callType === "voice" ? "Voice calling" : "Video calling"}</h2>
-        <p>The {callType} call controls are being prepared. To connect calls privately between members, IchaMeet still needs secure sign-in, a call-signalling service, and configured voice/video infrastructure.</p>
-        <p className="call-setup-status">Call service not connected yet</p>
-        <button className="btn btn-primary" onClick={() => setCallType(null)}>Okay</button>
-      </section>
-    </div>}
   </main>;
 }
