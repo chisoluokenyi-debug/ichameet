@@ -43,6 +43,22 @@ export default function ChatPage() {
       if (authError || !user) { router.replace("/signup"); return; }
       if (!alive) return;
       setUserId(user.id);
+      const now = new Date().toISOString();
+      const { data: activeSubscription } = await supabase.from("icha_subscriptions")
+        .select("id").eq("user_id", user.id).eq("status", "active")
+        .gt("ends_at", now).order("ends_at", { ascending: false }).limit(1).maybeSingle();
+      if (activeSubscription) setAccess("active");
+      else {
+        const { data: previewData, error: previewError } = await supabase.rpc("start_icha_preview");
+        const preview = Array.isArray(previewData) ? previewData[0] : previewData;
+        if (previewError || !preview?.expires_at) {
+          setError(previewError?.message || "Could not start your free preview.");
+          setAccess("blocked");
+        } else {
+          setPreviewExpiresAt(preview.expires_at);
+          setAccess(new Date(preview.expires_at).getTime() > Date.now() ? "preview" : "expired");
+        }
+      }
       const [profileResult, conversationResult] = await Promise.all([
         supabase.from("profiles").select("id,display_name,avatar_url,bio").neq("id", user.id).limit(100),
         supabase.from("icha_conversations").select("id,member_one,member_two,created_at")
@@ -70,6 +86,18 @@ export default function ChatPage() {
     init();
     return () => { alive = false; };
   }, [router, supabase]);
+
+  useEffect(() => {
+    if (access !== "preview" || !previewExpiresAt) return;
+    const tick = () => {
+      const remaining = Math.max(0, Math.ceil((new Date(previewExpiresAt).getTime() - Date.now()) / 1000));
+      setPreviewSeconds(remaining);
+      if (remaining === 0) setAccess("expired");
+    };
+    tick();
+    const timer = window.setInterval(tick, 1000);
+    return () => window.clearInterval(timer);
+  }, [access, previewExpiresAt]);
 
   useEffect(() => {
     if (!conversationId) return;
